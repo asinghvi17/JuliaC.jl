@@ -28,6 +28,8 @@ Base.@kwdef mutable struct ImageRecipe
     verbose::Bool = false
     quiet::Bool = false
     use_loaded_libs::Bool = false
+    # files included after JuliaC's own trim overrides (trimmed builds only)
+    trim_overrides::Vector{String} = String[]
     # C shim sources to compile and link into the final artifact
     c_sources::Vector{String} = String[]
     cflags::Vector{String} = String[]
@@ -113,6 +115,7 @@ function _print_usage(io::IO=stdout)
     println(io, "                              In safe mode compile-time errors are given instead.")
     println(io, "  --compile-ccallable         Export ccallable entrypoints")
     println(io, "  --jl-option <key=value>     Set a Julia option using CLI syntax (supported: handle-signals=[yes/no], threads=[N])")
+    println(io, "  --trim-overrides <file>     Include a Julia file after the trim overrides (needs --trim; repeatable)")
     println(io, "  --export-abi <file>         Emit type / function information for the ABI (in JSON format)")
     println(io, "  --experimental              Forwarded to Julia (needed for --trim)")
     println(io, "  --verbose                   Print commands and timings")
@@ -170,6 +173,10 @@ function _parse_cli_args(args::Vector{String})
             occursin('=', kv) || error("--jl-option expects key=value, got: $kv")
             k, v = split(kv, '='; limit=2)
             image_recipe.jl_options[String(k)] = String(v)
+        elseif arg == "--trim-overrides"
+            i == length(args) && error("--trim-overrides requires an argument")
+            push!(image_recipe.trim_overrides, args[i+1])
+            i += 1
         elseif arg == "--export-abi"
             i == length(args) && error("--export-abi requires an argument")
             image_recipe.export_abi = args[i+1]

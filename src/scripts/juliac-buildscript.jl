@@ -40,14 +40,16 @@ ccall(:jl_set_module_uuid, Cvoid, (Any, NTuple{2, UInt64}), Base.__toplevel__, u
 #   --use-loaded-libs            : Enable Libdl.dlopen override to reuse existing loads.
 #   --scripts-dir <path>         : Directory containing build helper scripts.
 #   --export-abi <path>          : Emit JSON ABI spec
+#   --trim-overrides <path>      : File to include after the trim overrides (repeatable; needs --trim).
 #   --trim=<mode>                : One of: no | safe | unsafe | unsafe-warn. Trims the image.
-source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_abi, trim_mode = let
+source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_abi, trim_mode, trim_overrides = let
     source_path = ""
     output_type = ""
     add_ccallables = false
     use_loaded_libs = false
     scripts_dir = abspath(dirname(PROGRAM_FILE))
     export_abi = nothing
+    trim_overrides = String[]
     # Julia versions that write the image at exit take `--trim` themselves
     trim_mode = :trim in fieldnames(typeof(Base.JLOptions())) ? UInt8(Base.JLOptions().trim) : TRIM_NO
     it = Iterators.Stateful(ARGS)
@@ -70,6 +72,8 @@ source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_a
             add_ccallables = true
         elseif arg == "--use-loaded-libs"
             use_loaded_libs = true
+        elseif arg == "--trim-overrides"
+            push!(trim_overrides, popfirst!(it))
         elseif arg == "--export-abi"
             export_abi = popfirst!(it)
         elseif startswith(arg, "--trim=")
@@ -82,7 +86,7 @@ source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_a
         end
     end
     source_path == "" && error("Missing required --source <path>")
-    (source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_abi, trim_mode)
+    (source_path, output_type, add_ccallables, use_loaded_libs, scripts_dir, export_abi, trim_mode, trim_overrides)
 end
 
 # Load user code
@@ -288,6 +292,9 @@ end
 if trim_mode != 0
     include(joinpath(scripts_dir, "juliac-trim-base.jl"))
     include(joinpath(scripts_dir, "juliac-trim-stdlib.jl"))
+    for f in trim_overrides
+        include(f)
+    end
 end
 
 # Optionally install Libdl overrides to reuse existing loaded libs on absolute dlopen
