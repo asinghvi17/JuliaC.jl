@@ -36,6 +36,19 @@
         end
         """)
 
+    # program that reaches `launch` only through a method that an override file replaces
+    launch_script = joinpath(project, "launch.jl")
+    write(launch_script, """
+        using HookTools
+        helper() = nothing
+        function (@main)(args::Vector{String})
+            helper()
+            return 0
+        end
+        """)
+    launch_override = joinpath(project, "launch_override.jl")
+    write(launch_override, "helper() = HookTools.launch()")
+
     # program without Markdown loaded upfront, to test hooks loaded during a collect pass
     late_script = joinpath(project, "late.jl")
     write(late_script, """
@@ -48,10 +61,10 @@
 
     # returns the calls of hooks, and the output if the build failed
     log = joinpath(project, "calls.txt")
-    function build(mode, file; trim_mode="safe")
+    function build(mode, file; trim_mode="safe", trim_overrides=String[])
         rm(log; force=true)
         img = ImageRecipe(; file, output_type="--output-exe", trim_mode,
-                          cpu_target="native", quiet=true,
+                          cpu_target="native", quiet=true, trim_overrides,
                           (isdir(file) ? (;) : (; project))...)
         output = joinpath(project, "build.log")
         failed = withenv("JULIAC_HOOK_LOG" => log, "JULIAC_HOOK_MODE" => mode) do
@@ -95,6 +108,14 @@
             @test failure === nothing
             @test sort(calls) == sort([collect_pass("Main"); verify_pass("Main")])
         end
+
+        # a launch that is only reachable through an override file isn't collected, and the
+        # build must stop in the verify hook
+        _, _, failure = build("launch", launch_script)
+        @test failure === nothing
+        _, _, failure = build("launch", launch_script; trim_overrides=[launch_override])
+        @test contains(failure, "Verification hook from HookTools failed")
+        @test contains(failure, "launch without a compiled kernel")
 
         _, _, failure = build("error", script)
         @test contains(failure, "Collection hook from HookTools failed")

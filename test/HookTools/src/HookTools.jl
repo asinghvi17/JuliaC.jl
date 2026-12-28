@@ -7,6 +7,9 @@ const invokelatest_hits = Ref(0)
 atexit_value() = 1
 const added_entrypoint = Ref(false)
 const loaded_ext = Ref(false)
+const launches = Ref(0)
+@noinline launch() = (launches[] += 1; nothing) # with an effect, so that it isn't optimized away
+const kernel_compiled = Ref(false)
 
 mode() = get(ENV, "JULIAC_HOOK_MODE", "")
 
@@ -33,6 +36,8 @@ function __juliac_collect__(code, usermod)
     elseif mode() == "invokelatest"
         # Not yet reachable before JuliaC rebinds `Base.invokelatest`.
         has_method(code, hidden_by_invokelatest) && error("unexpectedly visible during collect")
+    elseif mode() == "launch" # compiles the kernel of each launch it finds
+        has_method(code, launch) && (kernel_compiled[] = true)
     elseif mode() == "late_load" || mode() == "late_conflict"
         if !loaded_ext[]
             loaded_ext[] = true
@@ -64,6 +69,8 @@ function __juliac_verify__(code, usermod)
         @eval value() = "MUTATED_IN_VERIFY"
     elseif mode() == "verify_entrypoint"
         Base.Experimental.entrypoint(extra_entrypoint, ())
+    elseif mode() == "launch"
+        has_method(code, launch) && !kernel_compiled[] && error("launch without a compiled kernel")
     elseif mode() == "invokelatest"
         # Visible in the final collected code after JuliaC rebinds `Base.invokelatest`.
         has_method(code, hidden_by_invokelatest) || error("missing invokelatest target in verify")
