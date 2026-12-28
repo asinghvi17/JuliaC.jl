@@ -162,6 +162,52 @@ let usermod
             ccall(:jl_add_ccallable_entrypoints, Cvoid, ())
         end
     end
+
+    # Collection hooks: `__collect_hook__(code, usermod)` of loaded packages and extensions gets
+    # the collected code and the program's module, and may add methods and entry points. That can
+    # change what is collected, so then collect again.
+    if HAS_IMAGE_EMISSION_API && trim_mode != TRIM_NO
+        Core.@latestworld
+        hooks = Any[]
+        for m in Base.loaded_modules_array()
+            m !== Main && isdefined(m, :__collect_hook__) || continue
+            hook = getglobal(m, :__collect_hook__)
+            # A package can import another package's hook.
+            any(h -> h === hook, hooks) || push!(hooks, hook)
+        end
+        owner(hook) = Base.moduleroot(parentmodule(typeof(hook)))
+        entrypoints = Base.Compiler._entrypoint_mis
+        max_passes = 4
+        modifier = nothing # the hook that changed the program
+        changed = !isempty(hooks)
+        pass = 0
+        while changed
+            pass += 1
+            pass > max_passes &&
+                error("Collection hooks still added code after $max_passes passes, last from $(owner(modifier))")
+            # Collecting adds every `__init__` as an entry point. The trim overrides below
+            # replace some of them, so drop them: the final collection adds the current ones.
+            n = length(entrypoints)
+            code = Base.Compiler.collect_and_infer_code(UInt[Base.get_world_counter()]; trim=true, compile_all=false)
+            resize!(entrypoints, n)
+            changed = false
+            for hook in hooks
+                world, n = Base.get_world_counter(), length(entrypoints)
+                try
+                    Base.invokelatest(hook, code, usermod)
+                catch
+                    @error "Collection hook from $(owner(hook)) failed"
+                    rethrow()
+                end
+                world == Base.get_world_counter() && n == length(entrypoints) && continue
+                # A hook can't know that another one changed the code it relied on, not even in
+                # an earlier pass, so there can only be one that changes the program.
+                modifier === nothing || modifier === hook ||
+                    error("Collection hooks from both $(owner(modifier)) and $(owner(hook)) changed the program, but only one can")
+                modifier, changed = hook, true
+            end
+        end
+    end
 end
 
 if export_abi !== nothing

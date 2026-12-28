@@ -133,6 +133,35 @@ On certain builds, `--trim` requires `--experimental` (JuliaC will pass it throu
 
 If you pass `--compile-ccallable` (or set `ImageRecipe.add_ccallables = true`), JuliaC will export `ccallable` entrypoints discovered in your code. This is often used when building libraries intended to be called from C or other languages.
 
+### Experimental collection hooks
+
+A trimmed program has no compiler, so code such as GPU kernels must be compiled during its
+build. With `--trim` on Julia 1.14+, JuliaC calls `__collect_hook__` of each loaded package
+and package extension with the program's code:
+
+```julia
+function __collect_hook__(code, usermod)
+    # find calls in `code.codeinfos`; compile, and add methods that return the results
+end
+```
+
+`usermod` is the module of the program: that of the package being compiled, or `Main` when
+compiling a script. After a hook adds methods or entry points, JuliaC collects the program's
+code again and calls every hook with it, until nothing changes. The build fails if that takes
+more than 4 passes. Hooks can thus be called several times, and with code they already handled.
+
+- Only one hook can change a program, as others may already have relied on the code it changes.
+  The build fails if a second one does, but any number of hooks can inspect the code.
+- Any definition counts as a change, also when it isn't used, as does loading a package. Don't
+  load packages in the build that have an `__init__`, as that would become part of the program.
+- Run compilers in a subprocess. It can load the same packages, but doesn't have the methods of
+  a script, nor changes to global variables. JuliaC can't detect such differences, nor changes
+  to global variables by other hooks.
+- Don't modify `code`: it is a snapshot that all hooks share, from before any of them ran. It can
+  be older than the latest definitions, and than JuliaC's own changes for trimmed programs, which
+  are made after running the hooks.
+- `code` is an internal Julia type, and may change, like this interface.
+
 ### Platform notes
 
 - macOS/Linux: requires `clang` or `gcc` available on PATH
