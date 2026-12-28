@@ -71,6 +71,7 @@ julia --project -e "using JuliaC; JuliaC.main(ARGS)" -- \
   from the product and Julia versions. An explicit salt must match
   `[A-Za-z_][A-Za-z0-9_]*` and contain at most 8 characters.
 - `--trim[=mode]`: Enable code trimming (e.g. `--trim=safe`). Use `--trim=no` to disable.
+- `--trim-overrides <file>`: Include a Julia file after JuliaC's own trim overrides (requires `--trim`; may be given more than once; see Trimming).
 - `--compile-ccallable`: Export `ccallable` entrypoints (see C-callable section).
 - `--experimental`: Forwarded to Julia; required for `--trim` on some builds.
 - `--verbose`: Print underlying commands and timing.
@@ -128,6 +129,24 @@ binary size:
 ```
 
 On certain builds, `--trim` requires `--experimental` (JuliaC will pass it through if needed).
+
+#### Trim overrides
+
+A package may contain code that trimming can't handle, such as a dynamic dispatch that the trim
+check rejects. To replace such methods in the build only, put the replacements in a file and pass it
+with `--trim-overrides overrides.jl` (repeatable) or `ImageRecipe(; trim_overrides = ["overrides.jl"])`.
+JuliaC includes the files in `Main`, in order, after its own overrides, in trimmed builds only (it is
+an error to use them otherwise). Relative paths are taken from the working directory.
+
+```julia
+# MyPkg.jl is the package given as `file`; MyPkg.parse_option dispatches dynamically
+# overrides.jl:
+MyPkg.parse_option(s::String) = s == "fast"
+```
+
+The files run in the build process after the package is loaded. For kernels (such as for a GPU),
+which are compiled by a separate process without the overrides, an override must not change a function
+that a kernel uses, and a kernel launch that is reachable only through an override file isn't collected.
 
 ### C-callable entrypoints
 

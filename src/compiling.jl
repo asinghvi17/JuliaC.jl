@@ -132,6 +132,12 @@ function first_cpu_target(cpu_target::AbstractString)
 end
 
 function compile_products(recipe::ImageRecipe)
+    if !isempty(recipe.trim_overrides)
+        is_trim_enabled(recipe) || error("`trim_overrides` requires a trimmed build (set `trim_mode`)")
+        for f in recipe.trim_overrides
+            isfile(f) || error("`trim_overrides` file not found: $f")
+        end
+    end
     # Only strip IR / metadata if not `--trim=no`
     strip_args = String[]
     if is_trim_enabled(recipe)
@@ -253,6 +259,9 @@ function compile_products(recipe::ImageRecipe)
     end
     if recipe.use_loaded_libs
         cmd = `$cmd --use-loaded-libs`
+    end
+    for f in recipe.trim_overrides
+        cmd = `$cmd --trim-overrides $(abspath(f))`
     end
     if recipe.export_abi !== nothing
         cmd = `$cmd --export-abi $(recipe.export_abi)`
