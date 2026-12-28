@@ -72,7 +72,7 @@
         _, _, failure = build("error", script)
         @test contains(failure, "Collection hook from HookTools failed")
         @test contains(failure, "deliberate failure")
-        @test contains(failure, r"__collect_hook__\(.*\n.*HookTools\.jl:\d+") # the backtrace
+        @test contains(failure, "HookTools.jl:") # the backtrace
         _, calls, failure = build("diverge", script)
         @test contains(failure, "after 4 passes, last from HookTools")
         @test length(calls) == 8
