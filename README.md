@@ -144,9 +144,9 @@ an error to use them otherwise). Relative paths are taken from the working direc
 MyPkg.parse_option(s::String) = s == "fast"
 ```
 
-The files run in the build process after the package is loaded. For kernels (such as for a GPU),
-which are compiled by a separate process without the overrides, an override must not change a function
-that a kernel uses, and a kernel launch that is reachable only through an override file isn't collected.
+The files run in the build process after the package is loaded. Code that a package compiles in
+another process during the build, such as GPU kernels, doesn't see them, so an override must not change
+a function that such code uses.
 
 ### C-callable entrypoints
 
