@@ -21,13 +21,22 @@ function bundle_products(recipe::BundleRecipe)
     # Bundle from the temporary project, where we compiled from
     @assert !isempty(image_recipe.instantiated_project) "project was not copied / instantiated"
     ctx2 = PackageCompiler.create_pkg_context(image_recipe.instantiated_project)
+    for (name, value) in recipe.artifacts
+        value === :none || throw(ArgumentError("Unsupported artifact choice for $name: $value"))
+    end
+    artifact_options = (;)
+    if !isempty(recipe.artifacts)
+        hasmethod(PackageCompiler.bundle_artifacts, Tuple{Any,Any}, (:exclude_packages,)) ||
+            error("`BundleRecipe.artifacts` requires a PackageCompiler with `bundle_artifacts(...; exclude_packages)` support")
+        artifact_options = (; exclude_packages=collect(keys(recipe.artifacts)))
+    end
     stdlibs = unique(vcat(PackageCompiler.gather_stdlibs_project(ctx2),
                           intersect(PackageCompiler._STDLIBS, map(x->x.name, Base._sysimage_modules))))
     libs_info = _JULIA_DECLARES_RUNTIME_LIBRARIES ? bundle_libraries(recipe, stdlibs) :
                 PackageCompiler.bundle_julia_libraries(recipe.output_dir, stdlibs; quiet)
     artifacts_info = Pkg.activate(ctx2.env.project_file) do
         PackageCompiler.bundle_artifacts(ctx2, recipe.output_dir;
-                include_lazy_artifacts=recipe.bundle_lazy_artifacts, quiet) # Lazy artifacts
+                include_lazy_artifacts=recipe.bundle_lazy_artifacts, quiet, artifact_options...) # Lazy artifacts
     end
     PackageCompiler.bundle_cert(recipe.output_dir) # SSL certificates
 

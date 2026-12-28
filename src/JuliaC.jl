@@ -64,6 +64,7 @@ Base.@kwdef mutable struct BundleRecipe
     # `true` derives a salt; a `String` supplies one explicitly.
     privatize::Union{Bool,String} = false
     bundle_lazy_artifacts::Bool = false
+    artifacts::Dict{String,Symbol} = Dict{String,Symbol}()
 end
 
 include("compiling.jl")

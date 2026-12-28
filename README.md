@@ -104,6 +104,12 @@ link_products(link)
 bundle_products(bun)
 ```
 
+Set `BundleRecipe(; artifacts = Dict("Foo_jll" => :none), ...)` to omit all
+artifacts selected by the named packages. The default includes all packages;
+unknown package names and values other than `:none` are errors. Artifacts also
+selected by another, included package remain in the bundle. This requires a
+PackageCompiler with `exclude_packages` support in `bundle_artifacts`.
+
 ### Bundling and rpath
 
 When `--bundle` (or `BundleRecipe.output_dir`) is set, JuliaC:
