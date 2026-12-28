@@ -113,7 +113,73 @@ function get_pkgname(source_path)
     return nothing
 end
 
-let usermod
+function find_hooks(name::Symbol)
+    hooks = Any[]
+    for m in Base.loaded_modules_array()
+        m !== Main && isdefined(m, name) || continue
+        hook = getglobal(m, name)
+        # A package can import another package's hook.
+        any(h -> h === hook, hooks) || push!(hooks, hook)
+    end
+    return hooks
+end
+
+hook_owner(hook) = Base.moduleroot(parentmodule(typeof(hook)))
+
+function code_pairs(code)
+    pairs = Tuple{Core.CodeInstance,Core.CodeInfo}[]
+    codeinfos = code.codeinfos
+    i = 1
+    while i < length(codeinfos)
+        ci = codeinfos[i]
+        if ci isa Core.CodeInstance && codeinfos[i+1] isa Core.CodeInfo
+            push!(pairs, (ci, codeinfos[i+1]))
+            i += 2
+        else
+            i += 1
+        end
+    end
+    return pairs
+end
+
+# Collecting adds every `__init__` as an entry point. The trim overrides below replace
+# some of them, so drop them: the final collection adds the current ones.
+function collect_preliminary_code()
+    entrypoints = Base.Compiler._entrypoint_mis
+    n = length(entrypoints)
+    try
+        return Base.Compiler.collect_and_infer_code(UInt[Base.get_world_counter()];
+                                                    trim=true, compile_all=false)
+    finally
+        resize!(entrypoints, n)
+    end
+end
+
+function run_verify_hooks(hooks::Vector{Any}, code, usermod::Module)
+    pairs = code_pairs(code)
+    entrypoints = Base.Compiler._entrypoint_mis
+    for hook in hooks
+        world, n = Base.get_world_counter(), length(entrypoints)
+        try
+            hook(pairs, usermod)
+        catch e
+            bt = catch_backtrace()
+            println(stderr, "ERROR: Verification hook from ", hook_owner(hook), " failed:")
+            showerror(stderr, e, bt)
+            println(stderr)
+            exit(1)
+        end
+        if world != Base.get_world_counter() || n != length(entrypoints)
+            println(stderr, "ERROR: Verification hook from ", hook_owner(hook),
+                    " changed the program, which is not allowed")
+            exit(1)
+        end
+    end
+    return nothing
+end
+
+usermod, collect_modified = let usermod
+    collect_modified = false
     if isdir(source_path)
         pkgname = get_pkgname(source_path)
         pkgname === nothing && error("Could not determine a package name: no `name` entry in a Project.toml under \"$source_path\"")
@@ -163,51 +229,43 @@ let usermod
         end
     end
 
-    # Collection hooks: `__collect_hook__(code, usermod)` of loaded packages and extensions gets
-    # the collected code and the program's module, and may add methods and entry points. That can
-    # change what is collected, so then collect again.
+    # Collection hooks: `__juliac_collect__(code, usermod)` of loaded packages and extensions
+    # gets the collected `(CodeInstance, CodeInfo)` pairs and the program's module, and may add
+    # methods and entry points. That can change what is collected, so then collect again.
     if HAS_IMAGE_EMISSION_API && trim_mode != TRIM_NO
         Core.@latestworld
-        hooks = Any[]
-        for m in Base.loaded_modules_array()
-            m !== Main && isdefined(m, :__collect_hook__) || continue
-            hook = getglobal(m, :__collect_hook__)
-            # A package can import another package's hook.
-            any(h -> h === hook, hooks) || push!(hooks, hook)
-        end
-        owner(hook) = Base.moduleroot(parentmodule(typeof(hook)))
         entrypoints = Base.Compiler._entrypoint_mis
         max_passes = 4
         modifier = nothing # the hook that changed the program
-        changed = !isempty(hooks)
+        changed = !isempty(find_hooks(:__juliac_collect__))
         pass = 0
         while changed
             pass += 1
             pass > max_passes &&
-                error("Collection hooks still added code after $max_passes passes, last from $(owner(modifier))")
-            # Collecting adds every `__init__` as an entry point. The trim overrides below
-            # replace some of them, so drop them: the final collection adds the current ones.
-            n = length(entrypoints)
-            code = Base.Compiler.collect_and_infer_code(UInt[Base.get_world_counter()]; trim=true, compile_all=false)
-            resize!(entrypoints, n)
+                error("Collection hooks still added code after $max_passes passes, last from $(hook_owner(modifier))")
+            # Re-discover hooks each pass so packages/extensions loaded by a hook participate.
+            hooks = find_hooks(:__juliac_collect__)
+            pairs = code_pairs(collect_preliminary_code())
             changed = false
             for hook in hooks
                 world, n = Base.get_world_counter(), length(entrypoints)
                 try
-                    Base.invokelatest(hook, code, usermod)
+                    Base.invokelatest(hook, pairs, usermod)
                 catch
-                    @error "Collection hook from $(owner(hook)) failed"
+                    @error "Collection hook from $(hook_owner(hook)) failed"
                     rethrow()
                 end
                 world == Base.get_world_counter() && n == length(entrypoints) && continue
                 # A hook can't know that another one changed the code it relied on, not even in
                 # an earlier pass, so there can only be one that changes the program.
                 modifier === nothing || modifier === hook ||
-                    error("Collection hooks from both $(owner(modifier)) and $(owner(hook)) changed the program, but only one can")
+                    error("Collection hooks from both $(hook_owner(modifier)) and $(hook_owner(hook)) changed the program, but only one can")
                 modifier, changed = hook, true
             end
         end
+        collect_modified = modifier !== nothing
     end
+    usermod, collect_modified
 end
 
 if export_abi !== nothing
@@ -217,6 +275,8 @@ if export_abi !== nothing
         write_abi_metadata(io)
     end
 end
+
+verify_hooks = HAS_IMAGE_EMISSION_API && trim_mode != TRIM_NO ? find_hooks(:__juliac_verify__) : Any[]
 
 # Run the verifier in the current world (before build-script modifications),
 # so that error messages and types print in their usual way.
@@ -305,6 +365,8 @@ function write_compiler_output()
 
     # Run the `atexit` hooks + undo changes to Base's heap due to `__init__` etc.
     # (This must happen before waiting for scheduler quiescence)
+    trim = trim_mode != TRIM_NO
+    world_before_finish = Base.get_world_counter()
     Base.__finish_build()
 
     # Run the pending finalizers, then keep finalizers from starting more work
@@ -313,9 +375,20 @@ function write_compiler_output()
     GC.enable_finalizers(false)
     Compiler.wait_for_other_tasks()
 
-    trim = trim_mode != TRIM_NO
+    if trim && collect_modified && Base.get_world_counter() != world_before_finish
+        Core._call_in_world(verify_world, println, stderr,
+            "ERROR: Build-time cleanup (`atexit` or finalizers) modified the program after a collection hook already changed it")
+        exit(1)
+    end
+
     compile_all = opts.compile_enabled == Base.JL_OPTIONS_COMPILE_ALL
     code = Compiler.collect_and_infer_code(inference_worlds(trim); trim, compile_all)
+
+    # Run package verification hooks on the final collected code before trim verification,
+    # in every trim mode (including `unsafe`) and in the pre-override world.
+    if trim && !isempty(verify_hooks)
+        Core._call_in_world(verify_world, run_verify_hooks, verify_hooks, code, usermod)
+    end
 
     # Check that the code can be trimmed, in the world from before the overrides above
     verify_trim(code, verify_world)
