@@ -104,6 +104,13 @@ link_products(link)
 bundle_products(bun)
 ```
 
+Set `BundleRecipe(; exclude_packages = ["Foo_jll"], ...)` to omit all artifacts
+selected by the named packages. Unknown package names are errors, and artifacts
+also selected by another, included package remain in the bundle. The program must
+then find those libraries elsewhere, because the JLL's `__init__` still looks for
+its artifact. This requires a PackageCompiler with `exclude_packages` support in
+`bundle_artifacts`.
+
 ### Bundling and rpath
 
 When `--bundle` (or `BundleRecipe.output_dir`) is set, JuliaC:
