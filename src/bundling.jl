@@ -25,8 +25,14 @@ function bundle_products(recipe::BundleRecipe)
                           intersect(PackageCompiler._STDLIBS, map(x->x.name, Base._sysimage_modules))))
     libs_info = _JULIA_DECLARES_RUNTIME_LIBRARIES ? bundle_libraries(recipe, stdlibs) :
                 PackageCompiler.bundle_julia_libraries(recipe.output_dir, stdlibs; quiet)
-    artifacts_info = PackageCompiler.bundle_artifacts(ctx2, recipe.output_dir;
-            include_lazy_artifacts=recipe.bundle_lazy_artifacts, quiet) # Lazy artifacts
+    # Artifact selection reads preferences from the active project. Clear JULIA_LOAD_PATH (as in
+    # `compile_products`), as a Pkg app shim sets it and the selector subprocess would not see "@".
+    artifacts_info = withenv("JULIA_LOAD_PATH" => nothing) do
+        Pkg.activate(ctx2.env.project_file) do
+            PackageCompiler.bundle_artifacts(ctx2, recipe.output_dir;
+                    include_lazy_artifacts=recipe.bundle_lazy_artifacts, quiet) # Lazy artifacts
+        end
+    end
     PackageCompiler.bundle_cert(recipe.output_dir) # SSL certificates
 
     # Re-home bundled libraries into the desired bundle layout
